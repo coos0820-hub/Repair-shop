@@ -157,7 +157,7 @@ table.kt td{height:96px}
 </head>
 <body>
 <header>
-  <h1>Repair Shop 排程系統<small>v0.4.2</small></h1>
+  <h1>Repair Shop 排程系統<small>v0.4.3</small></h1>
   <nav id="nav"></nav>
   <div class="sync"><button class="hbtn" id="btnWho" style="display:none" title="切換身分">選擇身分</button><span class="dot" id="sdot"></span><span id="slbl">未載入</span><button class="hbtn" id="btnReload" title="重新讀取 RCPR、報工與排程資料">↻ 重新讀取</button></div>
 </header>
@@ -196,7 +196,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 <script>
 'use strict';
 /* ================= 常數 ================= */
-const APPVER='0.4.2';
+const APPVER='0.4.3';
 const WD=['日','一','二','三','四','五','六'];
 const SCOLORS=['var(--s0)','var(--s1)','var(--s2)','var(--s3)','var(--s4)','#7a7d75','#a14d8f'];
 const UCOLORS={'已收貨':'#9a9890','待拆解':'#eb6834','報告彙整':'#c98a00','報價中':'#6250d6','待維修':'#2a78d6','維修中':'#1baf7a','退修':'#7a7d75','報廢':'#55574f','OFF':'#16324f','待料':'#d6383a','HOLD':'#55574f'};
@@ -1237,6 +1237,8 @@ $('#fSet').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)
     if(/kiosk/.test(location.hash+location.search))enterKiosk();else render();
     // 已授權的檔案不需點擊即可讀
     try{let ch=await loadRCPR(await readSource('rcpr',false));indexRc();ch=(await loadRep(await readSource('rep',false)))||ch;if(ch){setSync('ok',statusText());render()}}catch(e){console.warn(e)}
+    /* v0.4.3 從入口網站「報價預估」點工單號：網址 #wo=WO… 直接打開這張工單 */
+    {const mw=(location.hash||'').match(/wo=([A-Za-z0-9\-]+)/);if(mw){const wo=decodeURIComponent(mw[1]).toUpperCase();if(rec(wo))jobDialog(wo);else toast('Repair Shop 裡找不到工單 '+wo+'（可能已結案很久或還沒載入，按 ↻ 重新讀取後再試）')}}
   }
   startTimers();
 })();
