@@ -150,14 +150,12 @@ table.kt td{height:96px}
 .kstat b{font-size:24px;display:block}
 .kitem{padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
 .kitem:last-child{border:0}
-.kexit{position:fixed;right:8px;bottom:8px;opacity:.25}
-.kexit:hover{opacity:1}
 @media (max-width:1000px){.board{grid-template-columns:1fr}.pool{position:static;max-height:none}.kgrid{grid-template-columns:1fr}.cols4{grid-template-columns:1fr 1fr}}
 </style>
 </head>
 <body>
 <header>
-  <h1>Repair Shop 排程系統<small>v0.4.3</small></h1>
+  <h1>Repair Shop 排程系統<small>v0.4.4</small></h1>
   <nav id="nav"></nav>
   <div class="sync"><button class="hbtn" id="btnWho" style="display:none" title="切換身分">選擇身分</button><span class="dot" id="sdot"></span><span id="slbl">未載入</span><button class="hbtn" id="btnReload" title="重新讀取 RCPR、報工與排程資料">↻ 重新讀取</button></div>
 </header>
@@ -196,7 +194,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 <script>
 'use strict';
 /* ================= 常數 ================= */
-const APPVER='0.4.3';
+const APPVER='0.4.4';
 const WD=['日','一','二','三','四','五','六'];
 const SCOLORS=['var(--s0)','var(--s1)','var(--s2)','var(--s3)','var(--s4)','#7a7d75','#a14d8f'];
 const UCOLORS={'已收貨':'#9a9890','待拆解':'#eb6834','報告彙整':'#c98a00','報價中':'#6250d6','待維修':'#2a78d6','維修中':'#1baf7a','退修':'#7a7d75','報廢':'#55574f','OFF':'#16324f','待料':'#d6383a','HOLD':'#55574f'};
@@ -1106,8 +1104,11 @@ function scheduleKiosk(){if(Store.mode!=='fs'||!can('sched.edit'))return;clearTi
 function downloadKiosk(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(kioskSnapshot(),null,1)],{type:'application/json'}));a.download='rs_kiosk.json';a.click()}
 
 /* ================= 看板 ================= */
+/* v0.4.4 看板可離開：右上「✕ 離開看板」或 Esc；網址 #kiosk 開的不顯示按鈕（Esc 仍可） */
+document.addEventListener('click',e=>{if(e.target.closest('#kExit'))exitKiosk()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&S.kiosk&&!document.querySelector('dialog[open],.dlg.on'))exitKiosk()});
 function enterKiosk(){S.kiosk=true;document.body.classList.add('kiosk');renderKiosk();startTimers()}
-function exitKiosk(){S.kiosk=false;document.body.classList.remove('kiosk');if(/kiosk/.test(location.hash))history.replaceState(null,'',location.pathname+location.search);render()}
+function exitKiosk(){S.kiosk=false;S.kioskUrl=false;document.body.classList.remove('kiosk');if(/kiosk/.test(location.hash))history.replaceState(null,'',location.pathname+location.search);render()}
 function kioskDay(d,big){
   const es=planEntries(d);const eng=S.set.engineers;
   return`<table class="kt"><tr><th style="width:110px">${md(d)}<small>星期${wd(d)}</small></th>${S.set.stations.map((s,i)=>`<th style="border-bottom:4px solid ${SCOLORS[i%SCOLORS.length]}">${esc(s)}</th>`).join('')}</tr>
@@ -1120,15 +1121,15 @@ function renderKiosk(){
   const mats=A.filter(x=>x.matOn).sort((a,b)=>String(a.mat&&a.mat.eta||'9').localeCompare(String(b.mat&&b.mat.eta||'9')));
   const holds=A.filter(x=>x.hold);
   const late=A.filter(x=>x.b.eta&&x.b.eta<today()&&!x.closed);
-  $('#main').innerHTML=`<div class="kh"><h1>Repair Shop 工作排程</h1><span class="clock" id="kClock"></span><span class="sp"></span><span class="muted">更新 ${new Date().toTimeString().slice(0,5)} · ${esc(statusText())}</span></div>
+  $('#main').innerHTML=`<div class="kh"><h1>Repair Shop 工作排程</h1><span class="clock" id="kClock"></span><span class="sp"></span><span class="muted">更新 ${new Date().toTimeString().slice(0,5)} · ${esc(statusText())}</span>${S.kioskUrl?'':'<button class="btn" id="kExit" title="回到原本的頁面（也可按 Esc）">✕ 離開看板</button>'}</div>
   <div class="kgrid"><div>${kioskDay(d,true)}<h3 style="margin:14px 0 6px;color:var(--ink2)">明天</h3>${kioskDay(n,false)}</div>
   <div class="kside">
    <div class="panel"><div class="ph"><h2>案件狀態</h2></div><div class="pb kstat">${['待拆解','報告彙整','報價中','待維修','維修中'].map(u=>`<div style="--c:${UCOLORS[u]}">${u}<b>${cnt(u)}</b></div>`).join('')}<div style="--c:var(--red)">待料／HOLD<b>${mats.length+holds.length}</b></div></div></div>
    <div class="panel"><div class="ph"><h2>待料</h2></div><div class="pb">${mats.map(x=>`<div class="kitem"><b>${esc(x.cust)}</b> ${esc(x.model)}<br><span class="muted">到料 ${x.mat&&x.mat.eta?md(x.mat.eta):'未定'}${x.mat&&x.mat.eta&&x.mat.eta<=today()?' <b style="color:var(--red)">已到期</b>':''}</span></div>`).join('')||'<span class="muted">無</span>'}</div></div>
    ${holds.length?`<div class="panel"><div class="ph"><h2>HOLD</h2></div><div class="pb">${holds.map(x=>`<div class="kitem"><b>${esc(x.cust)}</b> ${esc(x.model)}</div>`).join('')}</div></div>`:''}
    ${late.length?`<div class="panel"><div class="ph"><h2 style="color:var(--red)">超過預計上線日</h2></div><div class="pb">${late.map(x=>`<div class="kitem"><b>${esc(x.cust)}</b> ${esc(x.model)} <span class="muted">${md(x.b.eta)}</span></div>`).join('')}</div></div>`:''}
-  </div></div><button class="btn sm kexit" id="kExit">離開看板</button>`;
-  $('#kExit').onclick=exitKiosk;tick();
+  </div></div>`;
+  tick();
 }
 function tick(){const c=$('#kClock');if(c){const d=new Date();c.textContent=`${d.getMonth()+1}/${d.getDate()}（${WD[d.getDay()]}） ${pad(d.getHours())}:${pad(d.getMinutes())}`}}
 let timers=false;
@@ -1234,7 +1235,7 @@ $('#fSet').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)
     renderNav();
   }else{
     setSync(S.rc?'ok':'',S.rc?statusText()+'（快取，按↻更新）':'未載入');
-    if(/kiosk/.test(location.hash+location.search))enterKiosk();else render();
+    if(/kiosk/.test(location.hash+location.search)){S.kioskUrl=true;enterKiosk()}else render();
     // 已授權的檔案不需點擊即可讀
     try{let ch=await loadRCPR(await readSource('rcpr',false));indexRc();ch=(await loadRep(await readSource('rep',false)))||ch;if(ch){setSync('ok',statusText());render()}}catch(e){console.warn(e)}
     /* v0.4.3 從入口網站「報價預估」點工單號：網址 #wo=WO… 直接打開這張工單 */
