@@ -43,6 +43,7 @@ main{padding:16px;max-width:1800px;margin:0 auto}
 .tag{display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:1px 8px;border-radius:10px;border:1px solid var(--line2);background:#fff;white-space:nowrap}
 .tag.u{color:#fff;border:0}
 .tag.warn{background:#fff4d6;border-color:#f2c14b;color:#7a5600}
+.tag.sla{background:#f4f5f7;border-color:#c9ccd1;color:#555}.tag.sla.y{background:#fff3c4;border-color:#e6b800;color:#7a5b00}.tag.sla.r{background:#fde4e4;border-color:#e05050;color:#b00000;font-weight:700}
 .tag.gray{background:#eceeea;border-color:#d0d2ca;color:#55574f}
 table.t{border-collapse:collapse;width:100%}
 table.t th,table.t td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:middle;font-size:13px}
@@ -155,7 +156,7 @@ table.kt td{height:96px}
 </head>
 <body>
 <header>
-  <h1>Repair Shop 排程系統<small>v0.4.4</small></h1>
+  <h1>Repair Shop 排程系統<small>v0.5.0</small></h1>
   <nav id="nav"></nav>
   <div class="sync"><button class="hbtn" id="btnWho" style="display:none" title="切換身分">選擇身分</button><span class="dot" id="sdot"></span><span id="slbl">未載入</span><button class="hbtn" id="btnReload" title="重新讀取 RCPR、報工與排程資料">↻ 重新讀取</button></div>
 </header>
@@ -194,7 +195,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 <script>
 'use strict';
 /* ================= 常數 ================= */
-const APPVER='0.4.4';
+const APPVER='0.5.0';
 const WD=['日','一','二','三','四','五','六'];
 const SCOLORS=['var(--s0)','var(--s1)','var(--s2)','var(--s3)','var(--s4)','#7a7d75','#a14d8f'];
 const UCOLORS={'已收貨':'#9a9890','待拆解':'#eb6834','報告彙整':'#c98a00','報價中':'#6250d6','待維修':'#2a78d6','維修中':'#1baf7a','退修':'#7a7d75','報廢':'#55574f','OFF':'#16324f','待料':'#d6383a','HOLD':'#55574f'};
@@ -439,6 +440,44 @@ async function syncSnaps(){
   return n;
 }
 
+/* ================= v0.5 時效承諾（入口網站共用設定：客戶「時效承諾」、天數、國定假日） =================
+   ② 拆檢報告＋報價：收貨日起 inspect 個工作天（第 inspectWarn 天起提醒），進到「報價中」以後算達成
+   ③ 一般零件維修：進入「待維修」那天起 repair 個工作天，OFF 算達成（上線前就是待維修的舊工單沒有進入日 → 不顯示）
+   ④ 主要構件：工單勾選，有填預計完成日就以那天為期限，沒填只顯示「另行協調」
+   待料、HOLD 期間不提醒。工作天＝週一到週五扣國定假日（週六加班不算進承諾）。
+   是否適用：工單手動設定（j.sla true/false）優先；沒設定就用客戶名稱／別名比對共用設定裡勾選時效承諾的客戶 */
+const SLA_DEF={pickup:7,inspect:5,inspectWarn:3,repair:7};
+const slaSet=()=>Object.assign({},SLA_DEF,(S.shared&&S.shared.sla)||{});
+let _holKey=null,_holSet=new Set();
+function holSet(){const L=(S.shared&&Array.isArray(S.shared.holidays))?S.shared.holidays:[];if(_holKey!==L){_holKey=L;_holSet=new Set(L.map(h=>typeof h==='string'?h.slice(0,10):String(h&&h.d||'').slice(0,10)).filter(Boolean))}return _holSet}
+const isWD=d=>{const w=parseD(d).getDay();return w!==0&&w!==6&&!holSet().has(d)};
+function addWD(d,n){let x=d,k=0;while(k<n){x=addD(x,1);if(isWD(x))k++}return x}
+function wdLeft(from,to){if(to<from){let k=0,x=to;while(x<from){x=addD(x,1);if(isWD(x))k++}return -k}let k=0,x=from;while(x<to){x=addD(x,1);if(isWD(x))k++}return k}
+const _cn=t=>String(t||'').replace(/股份有限公司|有限公司|台灣|臺灣|\s/g,'').toLowerCase();
+function slaAuto(cust){const c=_cn(cust);if(!c)return false;const L=(S.shared&&Array.isArray(S.shared.customers))?S.shared.customers.filter(x=>x&&x.sla):[];
+  return L.some(x=>[x.name,...(Array.isArray(x.alias)?x.alias:String(x.alias||'').split(/[,，]/))].map(_cn).filter(n=>n.length>=2).some(n=>c.includes(n)||n.includes(c)))}
+function slaOn(x){const j=x.j||{};return j.sla===true||j.sla===false?j.sla:slaAuto(x.cust)}
+function slaOf(x){
+  if(!x||x.closed||!slaOn(x))return null;const st=slaSet(),t=today(),j=x.j||{};
+  const P2=['已收貨','待拆解','報告彙整'],P3=['待維修','維修中'];
+  let o=null;
+  if(P2.includes(x.u)){if(!x.receive)return null;const due=addWD(x.receive,+st.inspect||5),warn=addWD(x.receive,Math.min(+st.inspectWarn||3,+st.inspect||5));
+    o={k:'拆檢報告',due,left:wdLeft(t,due),lv:t>=due?'r':t>=warn?'y':''}}
+  else if(P3.includes(x.u)){
+    if(j.major&&j.major.on){if(!j.major.due)return {k:'主要構件',due:'',left:null,lv:'',talk:true};o={k:'主要構件',due:j.major.due,left:wdLeft(t,j.major.due)}}
+    else{const s0=j.uHist&&j.uHist['待維修'];if(!s0)return null;o={k:'維修',due:addWD(s0,+st.repair||7),left:0};o.left=wdLeft(t,o.due)}
+    o.lv=o.left<=0?'r':o.left<=1?'y':''}
+  else return null;
+  if(x.matOn||x.hold){o.pause=x.matOn?'待料中':'HOLD 中';o.lv=''}
+  return o;
+}
+function slaTag(x){const o=slaOf(x);if(!o)return '';
+  if(o.talk)return '<span class="tag sla" title="時效承諾：主要構件另行與客戶協調">⏱ 主要構件・另行協調</span>';
+  if(o.pause)return `<span class="tag sla" title="時效承諾期限 ${md(o.due)}">⏱ ${o.pause}・不提醒</span>`;
+  const txt=o.left<0?'逾期 '+(-o.left)+' 工作天':o.left===0?'今天到期':'剩 '+o.left+' 工作天';
+  return `<span class="tag sla ${o.lv}" title="時效承諾：${o.k}期限 ${o.due}">⏱ ${o.k} ${txt}（${md(o.due)}）</span>`}
+const slaAlert=x=>{const o=slaOf(x);return !!(o&&!o.pause&&!o.talk&&(o.lv==='r'||o.lv==='y'))};
+
 /* ================= 案件（RCPR + 系統） ================= */
 function derive(r,rp){
   if(!(r.type||r.wty||r.sales||r.insales))return{u:'已收貨',why:'Q~T 未填',sure:true};
@@ -487,7 +526,8 @@ async function saveJob(wo,fn,msg){
   if(!need('job.edit'))return false;
   const j=clone(S.jobs[wo]||{wo,log:[],createdAt:Date.now()});
   if(!j.snap&&S.rc&&S.rc.byWo[wo]){const r=S.rc.byWo[wo];j.snap={receive:r.receive,cust:r.cust,model:r.model,sn:r.sn,type:r.type,wty:r.wty,sales:r.sales,insales:r.insales,u:r.u,v:r.v,z:r.z}}
-  fn(j);j.updatedAt=Date.now();if(msg)(j.log=j.log||[]).push({t:nowStr(),m:msg});
+  const oldU=j.u;fn(j);if(oldU&&j.u&&j.u!==oldU){j.uHist=Object.assign({},j.uHist||{});j.uHist[j.u]=today()}
+  j.updatedAt=Date.now();if(msg)(j.log=j.log||[]).push({t:nowStr(),m:msg});
   await Store.write('jobs/'+wo+'.json',j);S.jobs[wo]=j;scheduleKiosk();
 }
 
@@ -713,9 +753,9 @@ function renderTodo(){
   const m=$('#main');
   m.innerHTML=`
   <div class="panel"><div class="ph"><h2>新進 WO：填 Q～T</h2><span class="muted">${newR.length} 筆 · 填完自動轉「待拆解」</span></div>
-  ${newR.length?`<div class="pb" style="overflow:auto"><table class="t"><tr><th>WO</th><th>收貨</th><th>客戶 (W)</th><th>型號 (X)</th><th>Q Type</th><th>R 保固判定</th><th>S 外勤業務</th><th>T 內勤業務</th><th></th></tr>
+  ${newR.length?`<div class="pb" style="overflow:auto"><table class="t"><tr><th>WO</th><th>收貨</th><th>客戶 (W)</th><th>型號 (X)</th><th>Q Type</th><th>R 保固判定</th><th>S 外勤業務</th><th>T 內勤業務</th><th title="客戶有時效承諾（依客戶名稱自動判斷，可改）">⏱ 時效</th><th></th></tr>
    ${newR.map(x=>`<tr data-wo="${x.wo}"><td>${x.wo}</td><td>${md(x.receive)}</td><td>${esc(x.cust)}</td><td>${esc(x.model)}</td>
-   <td>${sel('q',L.type,x.q)}</td><td>${sel('r',L.wty,x.r)}</td><td>${sel('s',L.sales,x.s)}</td><td>${sel('t',L.insales,x.t)}</td><td><button class="btn sm pri" data-act="qt">儲存</button></td></tr>`).join('')}</table></div>`:'<div class="empty">沒有待填的新 WO</div>'}</div>
+   <td>${sel('q',L.type,x.q)}</td><td>${sel('r',L.wty,x.r)}</td><td>${sel('s',L.sales,x.s)}</td><td>${sel('t',L.insales,x.t)}</td><td style="text-align:center"><input type="checkbox" data-k="sla"${slaOn(x)?' checked':''}></td><td><button class="btn sm pri" data-act="qt">儲存</button></td></tr>`).join('')}</table></div>`:'<div class="empty">沒有待填的新 WO</div>'}</div>
 
   <div class="panel"><div class="ph"><h2>狀態初次對應</h2><span class="muted">${unc.length} 筆 · RCPR 舊狀態轉成新 U 值，確認後才算數</span><span class="sp"></span>${unc.length?'<button class="btn pri" id="applyAll">全部套用建議</button>':''}</div>
   ${unc.length?`<div class="pb" style="overflow:auto"><table class="t"><tr><th>WO</th><th>客戶</th><th>型號</th><th>Type</th><th>RCPR U / V / Z</th><th>報工</th><th>建議 U</th><th>待料</th><th>HOLD</th><th>原因</th><th></th></tr>
@@ -736,7 +776,7 @@ function renderTodo(){
     const tr=b.closest('tr');const wo=tr.dataset.wo;const v=k=>{const el=tr.querySelector(`[data-k="${k}"]`);return el?(el.type==='checkbox'?el.checked:el.value):''};
     try{
       if(b.dataset.act==='qt'){const q=v('q'),r=v('r'),s=v('s'),t=v('t');if(!(q&&r&&s&&t)){toast('Q～T 四欄都要填');return}
-        await saveJob(wo,j=>{j.q=q;j.r=r;j.s=s;j.t=t;j.u='待拆解';j.uAt=Date.now()},`填 Q~T：${q}/${r}/${s}/${t}，轉待拆解`)}
+        const sla=v('sla');await saveJob(wo,j=>{j.q=q;j.r=r;j.s=s;j.t=t;j.u='待拆解';j.uAt=Date.now();j.sla=!!sla},`填 Q~T：${q}/${r}/${s}/${t}，轉待拆解${sla?'，時效承諾':''}`)}
       if(b.dataset.act==='cf'){const u=v('u');if(!u){toast('請選 U');return}const mat=v('mat'),hold=v('hold');
         await saveJob(wo,j=>{j.u=u;j.uAt=Date.now();j.hold=hold;j.mat=Object.assign(j.mat||{items:[],eta:''},{on:mat})},`初次對應：U=${u}${mat?'，待料':''}${hold?'，HOLD':''}`)}
       if(b.dataset.act==='hint'){const to=b.dataset.to;await saveJob(wo,j=>{j.u=to;j.uAt=Date.now()},`依報工轉 ${to}`)}
@@ -756,7 +796,9 @@ function poolItems(){
   const A=activeRecs().filter(x=>S.set.uSched.includes(x.u)||['報告彙整','報價中'].includes(x.u)||x.hold||x.matOn);
   const f=S.pf;const q=f.q.trim().toLowerCase();
   return A.filter(x=>(!f.type||x.q===f.type)&&(!q||[x.wo,x.cust,x.model,x.sn].join(' ').toLowerCase().includes(q)))
-    .sort((a,b)=>(a.prio??1e9)-(b.prio??1e9)||a.receive.localeCompare(b.receive));
+    .sort((a,b)=>(a.prio??1e9)-(b.prio??1e9)||slaRank(a).localeCompare(slaRank(b))||a.receive.localeCompare(b.receive));
+}
+function slaRank(x){const o=slaOf(x);return o&&o.due&&!o.pause?'0'+o.due:'1'
 }
 /* 全部「可排」站別都已排或已報工 = 已排完 */
 function fullyPlanned(x){const info=stationInfo(x.wo);const al=S.set.stations.filter(st=>info[st].allowed);return al.length>0&&al.every(st=>isLocked(info[st]))}
@@ -773,6 +815,7 @@ function cardHtml(x){
   const flag=x.hold?'<span class="tag gray">HOLD</span>':x.matOn?`<span class="tag" style="color:var(--red);border-color:var(--red)">待料${x.mat&&x.mat.eta?' '+md(x.mat.eta):''}</span>`:'';
   return`<div class="card${dim?' dim':''}" draggable="true" data-ref="${x.wo}" style="--c:${UCOLORS[x.u]||'#999'}">
    <div class="t1"><span>${esc(x.cust)}</span><span class="sp"></span>${flag}${x.confirmed?'':'<span class="tag warn">未確認</span>'}</div>
+   ${slaOf(x)?`<div style="margin:2px 0">${slaTag(x)}</div>`:''}
    <div class="t2">${esc(x.model)} · ${x.wo} · ${esc(x.q||'')}</div>
    <div class="t2">${esc(x.u)} · ${x.rp?'最後 '+esc(x.rp.last)+' '+md(x.rp.lastDate)+' · '+x.rp.hours+'h':'尚無報工'}${x.age!=null?' · 收貨 '+x.age+' 天':''}</div>
    ${progHtml(x)}
@@ -787,8 +830,8 @@ function renderBoard(){
   for(const u of['待拆解','待維修','維修中'])lists[u]=items.filter(x=>x.u===u&&!x.hold&&!x.matOn&&!fullyPlanned(x));
   lists.quote=items.filter(x=>['報告彙整','報價中'].includes(x.u)&&!x.hold&&!x.matOn&&!fullyPlanned(x));
   let cur=ls.get('rs1_ptab')||'待拆解';if(!lists[cur])cur='待拆解';
-  const m=$('#main');
-  m.innerHTML=`<div class="board">
+  const m=$('#main');const slaL=activeRecs().filter(slaAlert);
+  m.innerHTML=`${slaL.length?`<div class="warnbox" id="slaBar" style="margin-bottom:10px;cursor:pointer;border-color:var(--red)">⏱ <b>時效承諾：${slaL.length} 張即將到期或已超過</b>：${slaL.slice(0,5).map(x=>esc(x.cust)+' '+esc(x.model)+'（'+md(slaOf(x).due)+'）').join('、')}${slaL.length>5?'…':''}　→ 看清單</div>`:''}<div class="board">
    <div class="panel pool"><div class="ph"><h2>待排清單</h2><span class="sp"></span><button class="btn sm" id="addTask">＋ 無 WO 工作</button></div>
     <div style="padding:8px 10px;border-bottom:1px solid var(--line)" class="row">
      <select class="sm" id="pType"><option value="">全部 Type</option>${S.set.lists.type.map(t=>`<option${S.pf.type===t?' selected':''}>${esc(t)}</option>`).join('')}</select>
@@ -817,6 +860,7 @@ function bindPool(){
       await reorder(d.ref,c.dataset.ref)};
   });
   body.ondragover=e=>e.preventDefault();
+  const sb=$('#slaBar');if(sb)sb.onclick=()=>{S.lf.u='時效';S.lf.closed=false;S.view='list';render()};
   body.ondrop=async e=>{if(e.target.closest('.card'))return;e.preventDefault();let d;try{d=JSON.parse(e.dataTransfer.getData('text/plain'))}catch(x){return}if(d.k==='cell'){await removeAssign(d.day,d.key,d.id);renderBoard();toast('已從排程移除')}};
 }
 /* 拖到另一張卡上 = 插到它前面（同一組重新編號，取代「工業維修排序」） */
@@ -982,6 +1026,11 @@ function jobDialog(wo){
     <div class="f"><label>Z（自動）</label><input class="in" value="${esc(x.z)}" disabled></div>
     <div class="f"><label>HOLD 暫停</label><label style="padding:6px 0"><input type="checkbox" data-k="hold"${x.hold?' checked':''}> 暫停中</label></div>
     <div class="f"><label>排序值</label><input class="in" data-k="prio" type="number" value="${x.prio??''}" placeholder="小的在前"></div></div>
+   <div class="cols4" style="align-items:end">
+    <div class="f"><label>⏱ 時效承諾</label><select class="in" data-k="sla"><option value="auto"${x.j.sla===undefined?' selected':''}>自動（${slaAuto(x.cust)?'有':'無'}）</option><option value="on"${x.j.sla===true?' selected':''}>有</option><option value="off"${x.j.sla===false?' selected':''}>無</option></select></div>
+    <div class="f"><label>主要構件損壞</label><label style="padding:6px 0"><input type="checkbox" data-k="major"${x.j.major&&x.j.major.on?' checked':''}> 是（不套用一般維修期限）</label></div>
+    <div class="f"><label>主要構件預計完成日（選填）</label><input type="date" class="in" data-k="majorDue" value="${esc(x.j.major&&x.j.major.due||'')}"></div>
+    <div class="f"><label>目前時效</label><div style="padding:6px 0">${slaTag(x)||'<span class="muted">—</span>'}</div></div></div>
    <div class="panel" style="box-shadow:none"><div class="ph"><h2>待料</h2><label><input type="checkbox" data-k="mat"${x.matOn?' checked':''}> 待料中</label><span class="sp"></span><label class="muted" style="font-size:12px">預計到料日</label><input type="date" class="sm" data-k="eta" value="${esc(mat.eta||'')}"></div>
     <div class="pb"><textarea class="in" data-k="items" rows="3" placeholder="一行一筆：料號  品名  數量  採購單號（凌越查詢結果）">${esc((mat.items||[]).join('\n'))}</textarea></div></div>
    <div class="f"><label>備註</label><textarea class="in" data-k="note" rows="2">${esc(x.j.note||'')}</textarea></div>
@@ -998,10 +1047,12 @@ function jobDialog(wo){
       const hold=g('hold'),matOn=g('mat');if(hold!==x.hold)ch.push(hold?'HOLD':'解除 HOLD');if(matOn!==x.matOn)ch.push(matOn?'標記待料':'解除待料');
       const items=g('items').split('\n').map(s=>s.trim()).filter(Boolean);const eta=g('eta');
       if(matOn&&!eta){toast('待料請填預計到料日');return}
-      const note=g('note'),pr=g('prio');
+      const note=g('note'),pr=g('prio');const slaV=g('sla'),major={on:g('major'),due:g('majorDue')};
+      const slaN=slaV==='auto'?undefined:slaV==='on';if(slaN!==x.j.sla)ch.push('時效承諾：'+(slaV==='auto'?'自動':slaV==='on'?'有':'無'));
+      if(!!major.on!==!!(x.j.major&&x.j.major.on)||(major.due||'')!==((x.j.major&&x.j.major.due)||''))ch.push(major.on?'主要構件'+(major.due?' 預計 '+major.due:''):'取消主要構件');
       const closing=S.set.uClosed.includes(nv.u)&&!x.closed;const fut=closing?allAssigns(wo).filter(a=>a.d>=today()).length:0;
       try{if(fut&&await confirmBox(`改成「${nv.u}」後，這張工單今天之後還有 ${fut} 格排程（含預排）。\n要一起從排程移除嗎？`,'一起移除'))await clearFuture(wo);
-        await saveJob(wo,j=>{Object.assign(j,nv);if(nv.u!==x.u||!x.confirmed)j.uAt=Date.now();j.hold=hold;j.mat={on:matOn,eta,items};j.note=note;j.prio=pr===''?undefined:+pr},ch.length?ch.join('，'):'編輯');if(d.open)d.close();render()}catch(e){toast('儲存失敗：'+e.message)}};
+        await saveJob(wo,j=>{Object.assign(j,nv);if(nv.u!==x.u||!x.confirmed)j.uAt=Date.now();j.hold=hold;j.mat={on:matOn,eta,items};j.note=note;j.prio=pr===''?undefined:+pr;if(slaN===undefined)delete j.sla;else j.sla=slaN;j.major=major.on||major.due?{on:!!major.on,due:major.due||''}:undefined},ch.length?ch.join('，'):'編輯');if(d.open)d.close();render()}catch(e){toast('儲存失敗：'+e.message)}};
   });
 }
 
@@ -1051,16 +1102,16 @@ async function renderDiff(){
 /* ================= 案件清單 ================= */
 function renderList(){
   const f=S.lf;const q=f.q.trim().toLowerCase();
-  let A=(f.closed?allRecs():activeRecs()).filter(x=>(!f.u||x.u===f.u||(f.u==='待料'&&x.matOn)||(f.u==='HOLD'&&x.hold))&&(!f.type||x.q===f.type)&&(!q||[x.wo,x.cust,x.model,x.sn,x.s,x.t].join(' ').toLowerCase().includes(q)));
+  let A=(f.closed?allRecs():activeRecs()).filter(x=>(!f.u||x.u===f.u||(f.u==='待料'&&x.matOn)||(f.u==='HOLD'&&x.hold)||(f.u==='時效'&&!!slaOf(x)))&&(!f.type||x.q===f.type)&&(!q||[x.wo,x.cust,x.model,x.sn,x.s,x.t].join(' ').toLowerCase().includes(q)));
   A.sort((a,b)=>a.receive.localeCompare(b.receive));
-  const cnt={};activeRecs().forEach(x=>{cnt[x.u]=(cnt[x.u]||0)+1;if(x.matOn)cnt['待料']=(cnt['待料']||0)+1;if(x.hold)cnt['HOLD']=(cnt['HOLD']||0)+1});
+  const cnt={};activeRecs().forEach(x=>{cnt[x.u]=(cnt[x.u]||0)+1;if(x.matOn)cnt['待料']=(cnt['待料']||0)+1;if(x.hold)cnt['HOLD']=(cnt['HOLD']||0)+1;if(slaOf(x))cnt['時效']=(cnt['時效']||0)+1});
   $('#main').innerHTML=`<div class="panel"><div class="ph"><h2>案件清單</h2><span class="muted">${A.length} 筆</span><span class="sp"></span>
-   <select class="sm" id="lU"><option value="">全部 U</option>${[...S.set.uFlow,'待料','HOLD'].map(u=>`<option${f.u===u?' selected':''} value="${esc(u)}">${esc(u)}${cnt[u]?' ('+cnt[u]+')':''}</option>`).join('')}</select>
+   <select class="sm" id="lU"><option value="">全部 U</option>${[...S.set.uFlow,'待料','HOLD','時效'].map(u=>`<option${f.u===u?' selected':''} value="${esc(u)}">${u==='時效'?'⏱ 時效承諾':esc(u)}${cnt[u]?' ('+cnt[u]+')':''}</option>`).join('')}</select>
    <select class="sm" id="lT"><option value="">全部 Type</option>${S.set.lists.type.map(t=>`<option${f.type===t?' selected':''}>${esc(t)}</option>`).join('')}</select>
    <input class="sm" id="lQ" placeholder="搜尋" value="${esc(f.q)}"><label style="font-size:12px"><input type="checkbox" id="lC"${f.closed?' checked':''}> 含已結束</label><button class="btn sm" id="lX">匯出 Excel</button></div>
    <div style="overflow:auto"><table class="t"><tr><th>WO</th><th>收貨</th><th>天數</th><th>Type</th><th>客戶</th><th>型號</th><th>序號</th><th>保固</th><th>業務</th><th>U</th><th>Z</th><th>最後報工</th><th>工時</th><th>下次排程</th></tr>
    ${A.map(x=>{const nx=upcoming(x.wo)[0];return`<tr class="click" data-wo="${x.wo}"><td>${x.wo}</td><td>${md(x.receive)}</td><td>${x.age??''}</td><td>${esc(x.q)}</td><td>${esc(x.cust)}</td><td>${esc(x.model)}</td><td>${esc(x.sn)}</td><td>${esc(x.r)}</td><td>${esc(x.s)}/${esc(x.t)}</td>
-    <td>${uTag(x.u)}${x.matOn?' <span class="tag" style="color:var(--red)">待料</span>':''}${x.hold?' <span class="tag gray">HOLD</span>':''}${x.confirmed?'':' <span class="tag warn">未確認</span>'}</td><td>${esc(x.z)}</td>
+    <td>${uTag(x.u)}${x.matOn?' <span class="tag" style="color:var(--red)">待料</span>':''}${x.hold?' <span class="tag gray">HOLD</span>':''}${x.confirmed?'':' <span class="tag warn">未確認</span>'} ${slaTag(x)}</td><td>${esc(x.z)}</td>
     <td>${x.rp?esc(x.rp.last)+' '+md(x.rp.lastDate):''}</td><td>${x.rp?x.rp.hours:''}</td><td>${nx?md(nx.d)+' '+esc(nx.staff):''}</td></tr>`}).join('')}</table></div></div>`;
   $('#lU').onchange=e=>{f.u=e.target.value;renderList()};$('#lT').onchange=e=>{f.type=e.target.value;renderList()};$('#lC').onchange=e=>{f.closed=e.target.checked;renderList()};
   $('#lQ').oninput=e=>{f.q=e.target.value;clearTimeout(S._lq);S._lq=setTimeout(()=>{renderList();const i=$('#lQ');i.focus();i.setSelectionRange(f.q.length,f.q.length)},250)};
@@ -1126,6 +1177,7 @@ function renderKiosk(){
   <div class="kside">
    <div class="panel"><div class="ph"><h2>案件狀態</h2></div><div class="pb kstat">${['待拆解','報告彙整','報價中','待維修','維修中'].map(u=>`<div style="--c:${UCOLORS[u]}">${u}<b>${cnt(u)}</b></div>`).join('')}<div style="--c:var(--red)">待料／HOLD<b>${mats.length+holds.length}</b></div></div></div>
    <div class="panel"><div class="ph"><h2>待料</h2></div><div class="pb">${mats.map(x=>`<div class="kitem"><b>${esc(x.cust)}</b> ${esc(x.model)}<br><span class="muted">到料 ${x.mat&&x.mat.eta?md(x.mat.eta):'未定'}${x.mat&&x.mat.eta&&x.mat.eta<=today()?' <b style="color:var(--red)">已到期</b>':''}</span></div>`).join('')||'<span class="muted">無</span>'}</div></div>
+   ${A.filter(slaAlert).length?`<div class="panel"><div class="ph"><h2 style="color:var(--red)">⏱ 時效承諾將到期</h2></div><div class="pb">${A.filter(slaAlert).sort((a,b)=>slaOf(a).due.localeCompare(slaOf(b).due)).map(x=>`<div class="kitem"><b>${esc(x.cust)}</b> ${esc(x.model)}<br>${slaTag(x)}</div>`).join('')}</div></div>`:''}
    ${holds.length?`<div class="panel"><div class="ph"><h2>HOLD</h2></div><div class="pb">${holds.map(x=>`<div class="kitem"><b>${esc(x.cust)}</b> ${esc(x.model)}</div>`).join('')}</div></div>`:''}
    ${late.length?`<div class="panel"><div class="ph"><h2 style="color:var(--red)">超過預計上線日</h2></div><div class="pb">${late.map(x=>`<div class="kitem"><b>${esc(x.cust)}</b> ${esc(x.model)} <span class="muted">${md(x.b.eta)}</span></div>`).join('')}</div></div>`:''}
   </div></div>`;
