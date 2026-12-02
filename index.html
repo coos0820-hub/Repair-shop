@@ -158,7 +158,7 @@ table.kt td{height:96px}
 </head>
 <body>
 <header>
-  <h1>Repair Shop 排程系統<small>v0.6.0</small></h1>
+  <h1>Repair Shop 排程系統<small>v0.6.1</small></h1>
   <nav id="nav"></nav>
   <div class="sync"><button class="hbtn" id="btnWho" style="display:none" title="切換身分">選擇身分</button><span class="dot" id="sdot"></span><span id="slbl">未載入</span><button class="hbtn" id="btnReload" title="重新讀取 RCPR、報工與排程資料">↻ 重新讀取</button></div>
 </header>
@@ -197,7 +197,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 <script>
 'use strict';
 /* ================= 常數 ================= */
-const APPVER='0.6.0';
+const APPVER='0.6.1';
 const WD=['日','一','二','三','四','五','六'];
 const SCOLORS=['var(--s0)','var(--s1)','var(--s2)','var(--s3)','var(--s4)','#7a7d75','#a14d8f'];
 const UCOLORS={'已收貨':'#9a9890','待拆解':'#eb6834','報告彙整':'#c98a00','報價中':'#6250d6','待維修':'#2a78d6','維修中':'#1baf7a','退修':'#7a7d75','報廢':'#55574f','OFF':'#16324f','待料':'#d6383a','HOLD':'#55574f'};
@@ -387,12 +387,15 @@ function parseRCPR(buf,meta){
   return{rows:keep,total:rows.length,cols,lists,fileName:meta.name,mod:meta.mod,loadedAt:Date.now()};
 }
 /* ================= 來源檔：報工 ================= */
-function workMin(a,b){let m=hm(b)-hm(a);for(const[x,y]of[['12:00','13:00'],['17:30','18:00']]){const o=Math.min(hm(b),hm(y))-Math.max(hm(a),hm(x));if(o>0)m-=o}return Math.max(0,m)}
+/* v0.6.1 休息時間改讀報工檔主檔的 breaks（＝報工、報價預估用的那份，來自共用設定）；沒有才用本系統設定，再沒有才用預設 */
+const REP_BRK_DEF=[['12:00','13:00'],['17:30','18:00']];
+function repBreaks(obj){const ok=b=>b&&typeof b==='object'&&Object.values(b).some(v=>Array.isArray(v)&&v.length===2);const b=ok(obj&&obj.master&&obj.master.breaks)?obj.master.breaks:ok(S.set&&S.set.breaks)?S.set.breaks:null;return b?Object.values(b).filter(v=>Array.isArray(v)&&v.length===2):REP_BRK_DEF}
+function workMin(a,b,br){let m=hm(b)-hm(a);for(const[x,y]of(br||REP_BRK_DEF)){const o=Math.min(hm(b),hm(y))-Math.max(hm(a),hm(x));if(o>0)m-=o}return Math.max(0,m)}
 function parseRep(obj,meta){
-  const recs=(obj.records||[]).filter(r=>!r.deleted&&/^WS/.test(r.type||''));
+  const recs=(obj.records||[]).filter(r=>!r.deleted&&/^WS/.test(r.type||''));const br=repBreaks(obj);
   const byWo={},byDay={},noWo=[],days={};
   for(const r of recs){
-    const wo=String(r.wo||'').trim().toUpperCase();const h=Math.round(workMin(r.start,r.end)/6)/10;
+    const wo=String(r.wo||'').trim().toUpperCase();const h=Math.round(workMin(r.start,r.end,br)/6)/10;
     const e={date:r.date,staff:r.staff,station:r.station||'',start:r.start,end:r.end,h,note:r.note||''};
     if(/^WO\d{13}$/.test(wo)){(byWo[wo]=byWo[wo]||[]).push(e);const k=r.date+'|'+r.staff;(byDay[k]=byDay[k]||[]);if(!byDay[k].includes(wo))byDay[k].push(wo);(days[k]=days[k]||[]).push({wo,station:e.station,start:e.start,end:e.end,h:e.h,unpl:!!r.unpl})}
     else noWo.push({...e,wo:r.wo||'',model:r.modelNo||r.model||''});
@@ -404,7 +407,7 @@ function parseRep(obj,meta){
     sum[wo]={list,last:last.station,lastDate:last.date,first:list[0].date,hours:Math.round(tot*10)/10,st};
   }
   noWo.sort((a,b)=>b.date.localeCompare(a.date));
-  return{byWo:sum,byDay,days,noWo:noWo.slice(0,60),staff:(obj.master&&obj.master.staff)||[],count:recs.length,fileName:meta.name,mod:meta.mod,loadedAt:Date.now()};
+  return{bv:2,byWo:sum,byDay,days,noWo:noWo.slice(0,60),staff:(obj.master&&obj.master.staff)||[],count:recs.length,fileName:meta.name,mod:meta.mod,loadedAt:Date.now()};
 }
 /* 讀檔：優先用記住的檔案（Edge/Chrome），否則用這次手動選的檔 */
 async function readSource(kind,ask){
@@ -419,7 +422,7 @@ async function loadRCPR(src){
   mergeLists();await syncSnaps();return true;
 }
 async function loadRep(src){
-  if(!src)return false;if(S.rep&&S.rep.mod===src.mod&&S.rep.fileName===src.name&&S.rep.days)return false;
+  if(!src)return false;if(S.rep&&S.rep.mod===src.mod&&S.rep.fileName===src.name&&S.rep.days&&S.rep.bv===2)return false; // v0.6.1 舊快取（寫死休息時間）要重算
   const obj=JSON.parse(src.text.replace(/^\uFEFF/,''));if(!Array.isArray(obj.records))throw new Error('不是報工資料檔（找不到 records）');
   S.rep=parseRep(obj,src);ls.set('rs1c_rep',S.rep);return true;
 }
