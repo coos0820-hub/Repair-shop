@@ -44,6 +44,8 @@ main{padding:16px;max-width:1800px;margin:0 auto}
 .tag.u{color:#fff;border:0}
 .tag.warn{background:#fff4d6;border-color:#f2c14b;color:#7a5600}
 .tag.sla{background:#f4f5f7;border-color:#c9ccd1;color:#555}.tag.sla.y{background:#fff3c4;border-color:#e6b800;color:#7a5b00}.tag.sla.r{background:#fde4e4;border-color:#e05050;color:#b00000;font-weight:700}
+.chip.fsg{background:#fff;border:1.5px dashed #2a78d6;color:#2a5a8f;opacity:.85;cursor:default;font-size:11px}
+.fsrh{display:block;font-size:10.5px;font-weight:400;color:#2a5a8f;line-height:1.3}
 .tag.gray{background:#eceeea;border-color:#d0d2ca;color:#55574f}
 table.t{border-collapse:collapse;width:100%}
 table.t th,table.t td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:middle;font-size:13px}
@@ -156,7 +158,7 @@ table.kt td{height:96px}
 </head>
 <body>
 <header>
-  <h1>Repair Shop 排程系統<small>v0.5.0</small></h1>
+  <h1>Repair Shop 排程系統<small>v0.6.0</small></h1>
   <nav id="nav"></nav>
   <div class="sync"><button class="hbtn" id="btnWho" style="display:none" title="切換身分">選擇身分</button><span class="dot" id="sdot"></span><span id="slbl">未載入</span><button class="hbtn" id="btnReload" title="重新讀取 RCPR、報工與排程資料">↻ 重新讀取</button></div>
 </header>
@@ -195,7 +197,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 <script>
 'use strict';
 /* ================= 常數 ================= */
-const APPVER='0.5.0';
+const APPVER='0.6.0';
 const WD=['日','一','二','三','四','五','六'];
 const SCOLORS=['var(--s0)','var(--s1)','var(--s2)','var(--s3)','var(--s4)','#7a7d75','#a14d8f'];
 const UCOLORS={'已收貨':'#9a9890','待拆解':'#eb6834','報告彙整':'#c98a00','報價中':'#6250d6','待維修':'#2a78d6','維修中':'#1baf7a','退修':'#7a7d75','報廢':'#55574f','OFF':'#16324f','待料':'#d6383a','HOLD':'#55574f'};
@@ -477,6 +479,36 @@ function slaTag(x){const o=slaOf(x);if(!o)return '';
   const txt=o.left<0?'逾期 '+(-o.left)+' 工作天':o.left===0?'今天到期':'剩 '+o.left+' 工作天';
   return `<span class="tag sla ${o.lv}" title="時效承諾：${o.k}期限 ${o.due}">⏱ ${o.k} ${txt}（${md(o.due)}）</span>`}
 const slaAlert=x=>{const o=slaOf(x);return !!(o&&!o.pause&&!o.talk&&(o.lv==='r'||o.lv==='y'))};
+
+/* ================= v0.6 與訊息單（Field Service）排程衝突檢查：唯讀讀 30_FieldService\cases\<年>\*.json =================
+   只看有排程日期、不是取消／待安排的案件；依 date、days（0.5 天）、tStart、tEnd 算出每天的時段，與這邊的排程比對時間是否重疊。 */
+const FS={h:null,files:{},cases:[],at:0,busy:false,err:''};
+const _rdays=v=>Math.min(60,Math.max(0.5,Math.round((+v||1)*2)/2));
+function fsSlots(date,days,tStart){if(!date)return [];let u=Math.round(_rdays(days)*2),pm=hm(tStart||'00:00')>=720,d=date;const out=[];
+  while(u>0){let r=out.find(o=>o.d===d);if(!r){r={d,am:false,pm:false};out.push(r)}if(pm){r.pm=true;u--;d=addD(d,1);pm=false}else{r.am=true;u--;pm=true}}return out}
+async function fsOk(){if(!FS.h)return false;try{return (await Promise.race([FS.h.queryPermission({mode:'read'}),new Promise((_,j)=>setTimeout(()=>j(new Error('TIMEOUT')),6000))]))==='granted'}catch(e){return false}}
+async function loadFs(force){
+  if(!FS.h||FS.busy)return false;if(!force&&Date.now()-FS.at<120000)return false;FS.busy=true;let ch=false;
+  try{if(!(await fsOk())){FS.err='沒有權限';return false}
+    const y=+today().slice(0,4);const seen=new Set();
+    for(const yy of [y-1,y]){let dir;try{dir=await (await FS.h.getDirectoryHandle('cases')).getDirectoryHandle(String(yy))}catch(e){continue}
+      for await(const [n,h] of dir.entries()){if(h.kind!=='file'||!/\.json$/i.test(n)||/-\w+-\w+\.json$/.test(n)&&!/^\w+\d+-\d+\.json$/.test(n))continue;const key=yy+'/'+n;seen.add(key);
+        try{const f=await h.getFile();const c=FS.files[key];if(c&&c.mod===f.lastModified)continue;const j=JSON.parse((await f.text()).replace(/^﻿/,''));FS.files[key]={mod:f.lastModified,j};ch=true}catch(e){}}}
+    for(const k of Object.keys(FS.files))if(!seen.has(k)){delete FS.files[k];ch=true}
+    if(ch)FS.cases=Object.values(FS.files).map(x=>x.j).filter(r=>r&&r.date&&!['取消','待安排','轉系統部門'].includes(r.stage));
+    FS.at=Date.now();FS.err='';
+  }catch(e){FS.err=e.message}finally{FS.busy=false}
+  return ch;
+}
+/* 某人某天的訊息單排程：[{fsn,cust,a,b}] */
+function fsOn(d,staff){const out=[];for(const r of FS.cases){if(!(r.staff||[]).includes(staff))continue;const sl=fsSlots(r.date,r.days,r.tStart).find(x=>x.d===d);if(!sl)continue;
+  const a0=r.tStart||'08:30',b0=r.tEnd||'17:30';const [a,b]=sl.am&&sl.pm?[a0,b0]:sl.am?[a0,'12:00']:['13:00',b0];out.push({fsn:r.fsn,cust:r.cust||'',type:r.type||'',a,b,stage:r.stage})}
+  return out.sort((x,y)=>x.a.localeCompare(y.a))}
+function fsHits(d,staff,t){return fsOn(d,staff).filter(x=>hm(x.a)<hm(t.end)&&hm(t.start)<hm(x.b))}
+function fsWarn(d,staff,t){if(!FS.h)return;const h=fsHits(d,staff,t);if(h.length)toast(`⚠ ${staff} ${md(d)} 與訊息單排程重疊：`+h.map(x=>`${x.cust} ${x.a}–${x.b}（${x.fsn}）`).join('；')+'（只是提醒，已排入）')}
+function fsChips(d,staff){if(!FS.h)return '';return fsOn(d,staff).map(x=>`<div class="chip fsg" title="訊息單排程（唯讀）：${esc(x.fsn)} ${esc(x.type)} ${esc(x.stage)}">FS ${esc(x.cust)} ${x.a}–${x.b}</div>`).join('')}
+async function pickFs(){try{const d=await showDirectoryPicker({id:'rs1-fs',mode:'read'});let ok=false;try{await d.getDirectoryHandle('cases');ok=true}catch(e){}
+  FS.h=d;FS.files={};FS.cases=[];FS.at=0;await idb.set('fsroot',d);await loadFs(true);toast(ok?'已連接訊息單資料夾：'+d.name+'（'+FS.cases.length+' 件有排程）':'⚠ '+d.name+' 裡沒有 cases 資料夾，可能不是 30_FieldService');render()}catch(e){if(e.name!=='AbortError')toast('選擇失敗：'+e.message)}}
 
 /* ================= 案件（RCPR + 系統） ================= */
 function derive(r,rp){
@@ -887,11 +919,11 @@ function renderGrid(){
   if(isWeek){
     const days=weekDays();
     head=`<tr><th class="rh">工程師</th>${days.map(d=>`<th class="${d===tdy?'today':''}">${md(d)}（${wd(d)}）</th>`).join('')}</tr>`;
-    body=eng.map(n=>`<tr><td class="rh">${esc(n)}</td>${days.map(d=>{const es=planEntries(d).filter(e=>e.staff===n).sort((a,b)=>stIdx(a.station)-stIdx(b.station));return`<td data-day="${d}" data-staff="${esc(n)}" class="${parseD(d).getDay()===6?'wk':''}">${es.map(e=>chipHtml(e,d,n,true)).join('')}${unplannedOf(d,n).map(u=>insHtml(u,true)).join('')}</td>`}).join('')}</tr>`).join('');
+    body=eng.map(n=>`<tr><td class="rh">${esc(n)}</td>${days.map(d=>{const es=planEntries(d).filter(e=>e.staff===n).sort((a,b)=>stIdx(a.station)-stIdx(b.station));return`<td data-day="${d}" data-staff="${esc(n)}" class="${parseD(d).getDay()===6?'wk':''}">${fsChips(d,n)}${es.map(e=>chipHtml(e,d,n,true)).join('')}${unplannedOf(d,n).map(u=>insHtml(u,true)).join('')}</td>`}).join('')}</tr>`).join('');
   }else{
     const d=S.day;const es=planEntries(d);
     head=`<tr><th class="rh">工程師</th>${S.set.stations.map((s,i)=>`<th style="border-top:3px solid ${SCOLORS[i%SCOLORS.length]}">${esc(s)}</th>`).join('')}</tr>`;
-    body=eng.map(n=>`<tr><td class="rh">${esc(n)}</td>${S.set.stations.map(st=>`<td data-day="${d}" data-staff="${esc(n)}" data-st="${esc(st)}">${es.filter(e=>e.staff===n&&e.station===st).map(e=>chipHtml(e,d,n,false)).join('')}${unplannedOf(d,n).filter(u=>u.station===st).map(u=>insHtml(u,false)).join('')}</td>`).join('')}</tr>`).join('');
+    body=eng.map(n=>`<tr><td class="rh">${esc(n)}${FS.h?fsOn(d,n).map(x=>`<span class="fsrh" title="訊息單排程（唯讀）">FS ${esc(x.cust)} ${x.a}–${x.b}</span>`).join(''):''}</td>${S.set.stations.map(st=>`<td data-day="${d}" data-staff="${esc(n)}" data-st="${esc(st)}">${es.filter(e=>e.staff===n&&e.station===st).map(e=>chipHtml(e,d,n,false)).join('')}${unplannedOf(d,n).filter(u=>u.station===st).map(u=>insHtml(u,false)).join('')}</td>`).join('')}</tr>`).join('');
   }
   const title=isWeek?`${md(S.week)} ～ ${md(addD(S.week,(S.set.days||6)-1))}（${isoWeek(S.week).slice(5)}）`:`${S.day}（${wd(S.day)}）`;
   gp.innerHTML=`<div class="ph"><div class="row"><button class="btn sm${isWeek?' pri':''}" data-bv="week">週</button><button class="btn sm${isWeek?'':' pri'}" data-bv="day">日（WSS 格式）</button></div>
@@ -901,6 +933,7 @@ function renderGrid(){
    <div class="gridwrap"><table class="g"><thead>${head}</thead><tbody>${body}</tbody></table></div>
    <div class="pb muted" style="font-size:12px">把左邊卡片拖進格子排程；格子裡的卡片可拖到別格移動，拖回左邊清單＝移除；點卡片可改站別、時段或刪除。</div>`;
   gp.querySelectorAll('[data-bv]').forEach(b=>b.onclick=()=>{S.bview=b.dataset.bv;ls.set('rs1_bview',S.bview);renderGrid()});
+  if(FS.h&&!renderGrid._fs){renderGrid._fs=1;loadFs(false).then(ch=>{renderGrid._fs=0;if(ch&&$('#gridPanel'))renderGrid()}).catch(()=>{renderGrid._fs=0})}
   const shift=async n=>{if(isWeek)S.week=addD(S.week,7*n);else{S.day=addD(S.day,n);if(parseD(S.day).getDay()===0)S.day=addD(S.day,n)}await getPlan(isWeek?S.week:S.day);if(isWeek)await getPlan(addD(S.week,6));renderGrid()};
   $('#gPrev').onclick=()=>shift(-1);$('#gNext').onclick=()=>shift(1);
   $('#gToday').onclick=async()=>{S.week=mondayOf(today());S.day=today();await getPlan(S.day);renderGrid()};
@@ -916,10 +949,10 @@ function renderGrid(){
       const day=td.dataset.day,staff=td.dataset.staff,st=td.dataset.st;
       try{
         if(d.k==='pool'){
-          if(st){if(!await checkStation(d.ref,st))return;await addAssign(day,staff,st,d.ref,fullT(),'',stDefault(st));renderBoard()}
-          else dropDialog(day,staff,d.ref);
+          if(st){if(!await checkStation(d.ref,st))return;await addAssign(day,staff,st,d.ref,fullT(),'',stDefault(st));renderBoard();fsWarn(day,staff,fullT())}
+          else{dropDialog(day,staff,d.ref);const fh=FS.h?fsOn(day,staff):[];if(fh.length)setTimeout(()=>{const db=document.querySelector('dialog[open] .db');if(db)db.insertAdjacentHTML('afterbegin',`<div class="warnbox" style="border-color:var(--red);margin-bottom:8px">⚠ ${esc(staff)} ${md(day)} 已有訊息單排程：${fh.map(x=>esc(x.cust)+' '+x.a+'–'+x.b).join('；')}（只是提醒）</div>`)},0)}
         }else if(d.k==='cell'){
-          const old=d.key.split('|')[2];if(st&&st!==old&&!await checkStation(d.ref,st,d.id))return;await moveAssign(d.day,d.key,d.id,day,staff,st||old);renderBoard();
+          const old=d.key.split('|')[2];if(st&&st!==old&&!await checkStation(d.ref,st,d.id))return;const pe=(S.plans[isoWeek(d.day)]&&(S.plans[isoWeek(d.day)].cells[d.key]||[]).find(x=>x.id===d.id))||null;await moveAssign(d.day,d.key,d.id,day,staff,st||old);renderBoard();if(pe)fsWarn(day,staff,tOf(pe));
         }
       }catch(err){toast('儲存失敗：'+err.message)}
     };
@@ -1202,6 +1235,8 @@ function renderSet(){
   if(tab==='src')body=`<table class="t"><tr><th style="width:140px">項目</th><th>目前</th><th></th></tr>
    <tr><td>排程資料存放</td><td>${Store.mode==='local'?'<b>本機試用</b>（只存在這台電腦的瀏覽器）':'<b>資料夾：'+esc(Store.root&&Store.root.name)+'</b>'}</td>
      <td><button class="btn sm" id="sLocal"${Store.mode==='local'?' disabled':''}>改用本機試用</button> <button class="btn sm pri" id="sFolder"${FSA?'':' disabled'}>選擇資料夾…</button></td></tr>
+     <tr><td>訊息單資料夾<br><span class="muted" style="font-size:12px">排程衝突檢查（唯讀）</span></td><td>${FS.h?'<b>'+esc(FS.h.name)+'</b>'+(FS.err?' <span class="tag warn">'+esc(FS.err)+'</span>':' <span class="muted">'+FS.cases.length+' 件有排程</span>'):'<span class="muted">未設定（選 30_FieldService，排程時會提醒和訊息單重疊）</span>'}</td>
+     <td><button class="btn sm" id="sFs"${FSA?'':' disabled'}>選擇訊息單資料夾…</button>${FS.h?' <button class="btn sm" id="sFsX">取消</button>':''}</td></tr>
    <tr><td>RCPR</td><td>${S.rc?esc(S.rc.fileName)+' · 進行中 '+S.rc.rows.length+' / 全部 '+S.rc.total+' 筆 · 檔案時間 '+new Date(S.rc.mod).toLocaleString():'尚未讀取'}</td><td><button class="btn sm" data-a="rcpr">選擇檔案…</button></td></tr>
    <tr><td>共用設定</td><td>${S.sharedInfo?esc(S.sharedInfo.name)+(S.sharedInfo.err?' · <span style="color:var(--red)">'+esc(S.sharedInfo.err)+'</span>':' · 入口網站儲存於 '+(S.sharedInfo.at?new Date(S.sharedInfo.at).toLocaleString():'—')+' · 管理：'+esc(SHARED_MAP.filter(m=>(s._shared||[]).includes(m[1])).map(m=>m[2]).join('、')||'（共用設定裡還沒有這些欄位）')+(authOn()?'、人員與 PIN':'')):'未設定（站別、時段、工程師、業務由這裡自己管理）'}</td>
      <td>${S.sharedInfo&&S.sharedInfo.auto?'<span class="muted">自動讀取資料夾內的 '+SHARED_AUTO+'</span>':`<button class="btn sm" id="sShPick">選擇 共用設定.json…</button>${S.sharedInfo?' <button class="btn sm" id="sShOff">取消</button>':''}`}</td></tr>
@@ -1254,6 +1289,7 @@ function renderSet(){
   on('#pSave',async()=>{const pm={};$('#main').querySelectorAll('[data-pk]').forEach(el=>{(pm[el.dataset.pk]=pm[el.dataset.pk]||{})[el.dataset.pr]=el.value});s.perms=pm;try{await saveSettings();toast('權限已儲存');render()}catch(e){toast('儲存失敗：'+e.message)}});
   on('#pDef',()=>{if(!confirm('權限恢復預設值？（按「儲存權限」後生效）'))return;s.perms={};renderSet()});
   on('#sLocal',async()=>{Store.mode='local';Store.root=null;await idb.del('root');ls.set('rs1_mode','local');await reloadAll(false)});
+  on('#sFs',()=>pickFs());on('#sFsX',async()=>{FS.h=null;FS.files={};FS.cases=[];await idb.set('fsroot',null);render()});
   on('#sFolder',async()=>{try{const d=await showDirectoryPicker({id:'rs1-root',mode:'readwrite'});Store.mode='fs';Store.root=d;Store.mods={};S.jobs={};S.tasks={};S.plans={};await idb.set('root',d);ls.set('rs1_mode','fs');
       if(!await Store.read('settings.json'))await Store.write('settings.json',S.set);await reloadAll(true);toast('已連接資料夾 '+d.name)}catch(e){if(e.name!=='AbortError')toast('無法開啟資料夾：'+e.message)}});
   on('#sExp',()=>{if(!need('export'))return;const o={app:'repair-shop',ver:APPVER,at:nowStr(),settings:S.set,jobs:S.jobs,tasks:S.tasks,plans:S.plans};
@@ -1277,6 +1313,7 @@ $('#fSet').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)
 
 /* ================= 啟動 ================= */
 (async function boot(){
+  if(FSA){try{FS.h=await idb.get('fsroot')||null}catch(e){FS.h=null}}
   if(ls.get('rs1_mode')==='fs'&&FSA){const r=await idb.get('root');if(r){Store.mode='fs';Store.root=r;if(!await perm(r,'readwrite',false)){Store.mode='local';Store.root=null;S._needRoot=r}}}
   S.h.rcpr=await idb.get('rcpr');S.h.rep=await idb.get('rep');await readShared(false);
   S.rc=ls.get('rs1c_rc');S.rep=ls.get('rs1c_rep');
