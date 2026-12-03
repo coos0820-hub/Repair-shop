@@ -154,11 +154,12 @@ table.kt td{height:96px}
 .kitem{padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
 .kitem:last-child{border:0}
 @media (max-width:1000px){.board{grid-template-columns:1fr}.pool{position:static;max-height:none}.kgrid{grid-template-columns:1fr}.cols4{grid-template-columns:1fr 1fr}}
+.badbar{background:#fdecec;border:1px solid #f2b3b3;color:#8a1f1f;border-radius:8px;padding:10px 14px;margin:0 0 12px;font-size:13px;line-height:1.6}.badbar ul{margin:4px 0 4px 20px;padding:0}
 </style>
 </head>
 <body>
 <header>
-  <h1>Repair Shop 排程系統<small>v0.6.1</small></h1>
+  <h1>Repair Shop 排程系統<small>v0.6.2</small></h1>
   <nav id="nav"></nav>
   <div class="sync"><button class="hbtn" id="btnWho" style="display:none" title="切換身分">選擇身分</button><span class="dot" id="sdot"></span><span id="slbl">未載入</span><button class="hbtn" id="btnReload" title="重新讀取 RCPR、報工與排程資料">↻ 重新讀取</button></div>
 </header>
@@ -197,7 +198,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 <script>
 'use strict';
 /* ================= 常數 ================= */
-const APPVER='0.6.1';
+const APPVER='0.6.2';
 const WD=['日','一','二','三','四','五','六'];
 const SCOLORS=['var(--s0)','var(--s1)','var(--s2)','var(--s3)','var(--s4)','#7a7d75','#a14d8f'];
 const UCOLORS={'已收貨':'#9a9890','待拆解':'#eb6834','報告彙整':'#c98a00','報價中':'#6250d6','待維修':'#2a78d6','維修中':'#1baf7a','退修':'#7a7d75','報廢':'#55574f','OFF':'#16324f','待料':'#d6383a','HOLD':'#55574f'};
@@ -276,7 +277,7 @@ function roleOf(p){const r=p.roles||[];return r.includes('rsSched')?'sched':r.in
 function noRoster(){return !authOn()&&typeof Store!=='undefined'&&Store.mode==='fs'}
 function curRole(){if(!authOn())return noRoster()&&ss.get('rs1_role')!=='admin'?'guest':'admin';return ss.get('rs1_role')||'guest'}
 function myName(){return ss.get('rs1_me')||''}
-function P(key){const role=curRole();if(key==='set.perm')return role==='admin'?'Y':'N';const i=RS_ROLES.findIndex(r=>r[0]===role);const p=(S.set&&S.set.perms||{})[key];if(p&&p[role])return p[role];const d=PERM_DEF.find(x=>x[0]===key);return d?(d[3][i]||'N'):'N'}
+function P(key){if(setBad()&&!/\.view$|^set\.src$|^export$/.test(key))return 'N';const role=curRole();if(key==='set.perm')return role==='admin'?'Y':'N';const i=RS_ROLES.findIndex(r=>r[0]===role);const p=(S.set&&S.set.perms||{})[key];if(p&&p[role])return p[role];const d=PERM_DEF.find(x=>x[0]===key);return d?(d[3][i]||'N'):'N'}
 function can(key){return P(key)==='Y'}
 function need(key){if(can(key))return true;toast('目前身分（'+((RS_ROLES.find(r=>r[0]===curRole())||[])[1]||'訪客')+'）沒有這個權限');return false}
 async function shaPortal(s){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('svc-portal:'+s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
@@ -321,14 +322,19 @@ const idb={db:null,
   async get(k){try{const db=await this.open();return await new Promise(res=>{const t=db.transaction('h').objectStore('h').get(k);t.onsuccess=()=>res(t.result||null);t.onerror=()=>res(null)})}catch(e){return null}},
   async set(k,v){try{const db=await this.open();return await new Promise(res=>{const t=db.transaction('h','readwrite');t.objectStore('h').put(v,k);t.oncomplete=()=>res(true);t.onerror=()=>res(false)})}catch(e){return false}},
   async del(k){try{const db=await this.open();return await new Promise(res=>{const t=db.transaction('h','readwrite');t.objectStore('h').delete(k);t.oncomplete=()=>res(true);t.onerror=()=>res(false)})}catch(e){return false}}};
-const Store={mode:'local',root:null,mods:{},
+/* v0.6.2 壞檔保護：Store.bad 記錄「檔案在但讀不到」的路徑；這些檔一律禁止寫入，避免用空白或預設值蓋掉正本 */
+const Store={mode:'local',root:null,mods:{},bad:{},
   key:p=>'rs1:'+p,
   async _dir(p,create){const parts=p.split('/');const name=parts.pop();let d=this.root;for(const x of parts)d=await d.getDirectoryHandle(x,{create:!!create});return{dir:d,name}},
   async read(p){
     if(this.mode==='local')return ls.get(this.key(p));
-    try{const{dir,name}=await this._dir(p,false);const f=await(await dir.getFileHandle(name)).getFile();this.mods[p]=f.lastModified;return JSON.parse((await f.text()).replace(/^\uFEFF/,''))}catch(e){return null}
+    let f;try{const{dir,name}=await this._dir(p,false);f=await(await dir.getFileHandle(name)).getFile()}
+    catch(e){if(e&&(e.name==='NotFoundError'||e.name==='TypeMismatchError')){delete this.bad[p];return null}this.bad[p]='讀取失敗（'+((e&&e.message)||e)+'）';return null}
+    const o=parseStoreText(await f.text());if(o.bad){this.bad[p]=o.bad;return null}
+    delete this.bad[p];this.mods[p]=f.lastModified;return o.j
   },
   async write(p,o){
+    if(this.mode!=='local'&&this.bad[p])throw new Error(p+' 讀不到（'+this.bad[p]+'），已鎖定不能寫入');
     if(this.mode==='local'){if(!ls.set(this.key(p),o))throw new Error('瀏覽器空間不足');return}
     const{dir,name}=await this._dir(p,true);const fh=await dir.getFileHandle(name,{create:true});const w=await fh.createWritable();await w.write(JSON.stringify(o,null,1));await w.close();this.mods[p]=(await fh.getFile()).lastModified;
   },
@@ -345,11 +351,21 @@ const Store={mode:'local',root:null,mods:{},
       if(h.kind!=='file'||!name.endsWith('.json'))continue;const n=name.slice(0,-5);const p=d+'/'+name;
       const f=await h.getFile();
       if(cache&&cache[n]&&this.mods[p]===f.lastModified){out[n]=cache[n];continue}
-      try{out[n]=JSON.parse((await f.text()).replace(/^\uFEFF/,''));this.mods[p]=f.lastModified}catch(e){console.warn('壞檔',p)}
+      const o=parseStoreText(await f.text());if(o.bad){this.bad[p]=o.bad;console.warn('壞檔',p,o.bad);continue}
+      delete this.bad[p];out[n]=o.j;this.mods[p]=f.lastModified
     }
     return out;
   }
 };
+function parseStoreText(t){t=String(t||'').replace(/^\uFEFF/,'').trim();if(!t)return{bad:'檔案是空的（0 KB）'};
+  let j;try{j=JSON.parse(t)}catch(e){return{bad:'內容不完整或格式錯誤（可能是 OneDrive 同步到一半）'}}
+  if(!j||typeof j!=='object'||Array.isArray(j))return{bad:'內容格式不對'};return{j}}
+const badList=()=>Store.mode==='fs'?Object.entries(Store.bad):[];
+const setBad=()=>Store.mode==='fs'&&!!Store.bad['settings.json'];
+const planBadAny=()=>badList().some(([p])=>p.startsWith('plan/'));
+function badBanner(){const L=badList();if(!L.length)return '';
+  const lab=p=>p==='settings.json'?'設定檔 settings.json（整個系統暫時只能查看）':p.startsWith('plan/')?'週排程 '+p.slice(5,-5)+'（這一週不能排程）':p.startsWith('jobs/')?'工單 '+p.slice(5,-5)+'（這張工單不能修改，RCPR 匯入時跳過）':p;
+  return `<div class="badbar"><b>⛔ ${L.length} 個檔案讀不到，已鎖定不能寫入</b><ul>${L.map(([p,w])=>`<li>${esc(lab(p))}：${esc(w)}</li>`).join('')}</ul><div>處理：① 等 5 分鐘按「↻」重新讀取（可能 OneDrive 還在同步）。② 還是一樣：用瀏覽器開 SharePoint → Service System → 50_RepairShop，在該檔案按「⋯」→「版本歷程記錄」還原最後一個正常的版本，再按「↻」。</div></div>`}
 async function perm(h,mode,ask){if(!h)return false;const o={mode};try{if(await h.queryPermission(o)==='granted')return true;if(ask)return(await h.requestPermission(o))==='granted'}catch(e){}return false}
 
 /* ================= 狀態 ================= */
@@ -555,10 +571,11 @@ function nextStation(x){
   if(i<0)return S.set.stations[Math.min(1,S.set.stations.length-1)];
   return x.rp.last;
 }
-async function clearFuture(ref){if(!can('sched.edit'))return 0;let n=0;for(const p of Object.values(S.plans)){let ch=false;for(const[k,list]of Object.entries(p.cells||{})){const d=k.split('|')[0];if(d<today())continue;const keep=list.filter(e=>e.ref!==ref);if(keep.length!==list.length){n+=list.length-keep.length;ch=true;if(keep.length)p.cells[k]=keep;else delete p.cells[k]}}
+async function clearFuture(ref){if(!can('sched.edit'))return 0;let n=0;for(const p of Object.values(S.plans)){if(p._bad)continue;let ch=false;for(const[k,list]of Object.entries(p.cells||{})){const d=k.split('|')[0];if(d<today())continue;const keep=list.filter(e=>e.ref!==ref);if(keep.length!==list.length){n+=list.length-keep.length;ch=true;if(keep.length)p.cells[k]=keep;else delete p.cells[k]}}
   if(ch){p.updatedAt=Date.now();S._pv=(S._pv||0)+1;await Store.write('plan/'+p.week+'.json',p)}}if(n)scheduleKiosk();return n}
 async function saveJob(wo,fn,msg){
   if(!need('job.edit'))return false;
+  if(Store.mode==='fs'&&Store.bad['jobs/'+wo+'.json']){toast('⛔ 工單 '+wo+' 的檔案讀不到，已鎖定不能修改。請先還原檔案（見上方紅色說明）');return false}
   const j=clone(S.jobs[wo]||{wo,log:[],createdAt:Date.now()});
   if(!j.snap&&S.rc&&S.rc.byWo[wo]){const r=S.rc.byWo[wo];j.snap={receive:r.receive,cust:r.cust,model:r.model,sn:r.sn,type:r.type,wty:r.wty,sales:r.sales,insales:r.insales,u:r.u,v:r.v,z:r.z}}
   const oldU=j.u;fn(j);if(oldU&&j.u&&j.u!==oldU){j.uHist=Object.assign({},j.uHist||{});j.uHist[j.u]=today()}
@@ -567,8 +584,9 @@ async function saveJob(wo,fn,msg){
 }
 
 /* ================= 排程資料（一週一檔） ================= */
-async function getPlan(day){const wk=isoWeek(day);if(!S.plans[wk]){S._pv=(S._pv||0)+1;S.plans[wk]=await Store.read('plan/'+wk+'.json')||{week:wk,cells:{}}}return S.plans[wk]}
-async function savePlan(day){if(!can('sched.edit'))return;const wk=isoWeek(day);const p=S.plans[wk];p.updatedAt=Date.now();S._pv=(S._pv||0)+1;await Store.write('plan/'+wk+'.json',p);scheduleKiosk()}
+async function getPlan(day){const wk=isoWeek(day);if(!S.plans[wk]){S._pv=(S._pv||0)+1;const r=await Store.read('plan/'+wk+'.json');S.plans[wk]=r||{week:wk,cells:{},_bad:!!Store.bad['plan/'+wk+'.json']}}return S.plans[wk]}
+async function savePlan(day){if(!can('sched.edit'))return;const wk=isoWeek(day);const p=S.plans[wk];
+  if(p&&p._bad||Store.bad['plan/'+wk+'.json']){delete S.plans[wk];S._pv=(S._pv||0)+1;toast('⛔ '+wk+' 週排程檔讀不到，這一週不能排程，剛才的變更沒有存。請先還原檔案（見上方紅色說明）');render();return}p.updatedAt=Date.now();S._pv=(S._pv||0)+1;await Store.write('plan/'+wk+'.json',p);scheduleKiosk()}
 const ckey=(d,staff,st)=>d+'|'+staff+'|'+st;
 /* ---- 多天排程：一筆＝開始日＋天數（0.5 天為單位），依工作日展開到每天 ---- */
 const isWork=d=>{const w=parseD(d).getDay();return w!==0&&(w!==6||(S.set.days||6)>=6)};
@@ -731,11 +749,12 @@ $('#btnReload').onclick=()=>reloadAll(true);
 function render(){
   if(S.kiosk){renderKiosk();return}
   renderNav();paintWho();
-  if(!S.rc&&!Object.keys(S.jobs).length&&S.view!=='set'){renderWelcome();return}
+  if(!S.rc&&!Object.keys(S.jobs).length&&S.view!=='set'){renderWelcome();const bw=badBanner();if(bw)$('#main').insertAdjacentHTML('afterbegin',bw);return}
   if(S.view==='wb'&&!can('wb.view'))S.view='board';
   if(S.view==='set'&&!setTabs().length)S.view='board';
   ({todo:renderTodo,board:renderBoard,diff:renderDiff,list:renderList,wb:renderWB,set:renderSet}[S.view]||renderBoard)();
   if(!can('sched.edit'))$('#main').querySelectorAll('[draggable="true"]').forEach(el=>el.setAttribute('draggable','false'));
+  const bb=badBanner();if(bb)$('#main').insertAdjacentHTML('afterbegin',bb);
   paintWho();
 }
 function renderWelcome(){
@@ -1187,7 +1206,7 @@ function kioskSnapshot(){
     waiting:A.filter(x=>S.set.uSched.includes(x.u)&&!x.hold&&!x.matOn&&!allAssigns(x.wo).some(a=>a.d>=today())).sort((a,b)=>(b.age||0)-(a.age||0)).slice(0,30).map(sm)};
 }
 let _kT=null;
-function scheduleKiosk(){if(Store.mode!=='fs'||!can('sched.edit'))return;clearTimeout(_kT);_kT=setTimeout(async()=>{try{await Store.write('rs_kiosk.json',kioskSnapshot())}catch(e){console.warn('看板檔寫入失敗',e)}},1500)}
+function scheduleKiosk(){if(Store.mode!=='fs'||!can('sched.edit')||planBadAny())return;clearTimeout(_kT);_kT=setTimeout(async()=>{try{await Store.write('rs_kiosk.json',kioskSnapshot())}catch(e){console.warn('看板檔寫入失敗',e)}},1500)}
 function downloadKiosk(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(kioskSnapshot(),null,1)],{type:'application/json'}));a.download='rs_kiosk.json';a.click()}
 
 /* ================= 看板 ================= */
@@ -1293,8 +1312,8 @@ function renderSet(){
   on('#pDef',()=>{if(!confirm('權限恢復預設值？（按「儲存權限」後生效）'))return;s.perms={};renderSet()});
   on('#sLocal',async()=>{Store.mode='local';Store.root=null;await idb.del('root');ls.set('rs1_mode','local');await reloadAll(false)});
   on('#sFs',()=>pickFs());on('#sFsX',async()=>{FS.h=null;FS.files={};FS.cases=[];await idb.set('fsroot',null);render()});
-  on('#sFolder',async()=>{try{const d=await showDirectoryPicker({id:'rs1-root',mode:'readwrite'});Store.mode='fs';Store.root=d;Store.mods={};S.jobs={};S.tasks={};S.plans={};await idb.set('root',d);ls.set('rs1_mode','fs');
-      if(!await Store.read('settings.json'))await Store.write('settings.json',S.set);await reloadAll(true);toast('已連接資料夾 '+d.name)}catch(e){if(e.name!=='AbortError')toast('無法開啟資料夾：'+e.message)}});
+  on('#sFolder',async()=>{try{const d=await showDirectoryPicker({id:'rs1-root',mode:'readwrite'});Store.mode='fs';Store.root=d;Store.mods={};Store.bad={};S.jobs={};S.tasks={};S.plans={};await idb.set('root',d);ls.set('rs1_mode','fs');
+      if(!await Store.read('settings.json')&&!Store.bad['settings.json'])await Store.write('settings.json',S.set);await reloadAll(true);toast('已連接資料夾 '+d.name)}catch(e){if(e.name!=='AbortError')toast('無法開啟資料夾：'+e.message)}});
   on('#sExp',()=>{if(!need('export'))return;const o={app:'repair-shop',ver:APPVER,at:nowStr(),settings:S.set,jobs:S.jobs,tasks:S.tasks,plans:S.plans};
     const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(o)],{type:'application/json'}));a.download='RepairShop_匯出_'+today()+'.json';a.click()});
   on('#sImp',()=>$('#fSet').click());on('#sKio',()=>{if(need('export'))downloadKiosk()});
