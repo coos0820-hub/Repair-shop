@@ -159,7 +159,7 @@ table.kt td{height:96px}
 </head>
 <body>
 <header>
-  <h1>Repair Shop 排程系統<small>v0.6.2</small></h1>
+  <h1>Repair Shop 排程系統<small>v0.6.3</small></h1>
   <nav id="nav"></nav>
   <div class="sync"><button class="hbtn" id="btnWho" style="display:none" title="切換身分">選擇身分</button><span class="dot" id="sdot"></span><span id="slbl">未載入</span><button class="hbtn" id="btnReload" title="重新讀取 RCPR、報工與排程資料">↻ 重新讀取</button></div>
 </header>
@@ -198,7 +198,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 <script>
 'use strict';
 /* ================= 常數 ================= */
-const APPVER='0.6.2';
+const APPVER='0.6.3';
 const WD=['日','一','二','三','四','五','六'];
 const SCOLORS=['var(--s0)','var(--s1)','var(--s2)','var(--s3)','var(--s4)','#7a7d75','#a14d8f'];
 const UCOLORS={'已收貨':'#9a9890','待拆解':'#eb6834','報告彙整':'#c98a00','報價中':'#6250d6','待維修':'#2a78d6','維修中':'#1baf7a','退修':'#7a7d75','報廢':'#55574f','OFF':'#16324f','待料':'#d6383a','HOLD':'#55574f'};
@@ -363,9 +363,12 @@ function parseStoreText(t){t=String(t||'').replace(/^\uFEFF/,'').trim();if(!t)re
 const badList=()=>Store.mode==='fs'?Object.entries(Store.bad):[];
 const setBad=()=>Store.mode==='fs'&&!!Store.bad['settings.json'];
 const planBadAny=()=>badList().some(([p])=>p.startsWith('plan/'));
-function badBanner(){const L=badList();if(!L.length)return '';
+/* v0.6.3 中繼超過 15 分鐘沒同步時提示（看板、內網電腦的資料會停住）；資料夾裡沒有 _relay_time.json 就不顯示 */
+function relayBanner(){const r=S.relay;if(!r)return '';const age=(Date.now()-r.t)/60000;if(age<=15)return '';const d=new Date(r.t);
+  return `<div class="badbar"><b>⚠ 中繼已 ${Math.round(age)} 分鐘沒有同步</b>（最後 ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}）：看板和內網電腦看到的 Repair Shop 資料停在那個時間，請確認 ${esc(r.pc||'中繼電腦')} 有開機並連上網路。</div>`}
+function badBanner(){const L=badList();const rb=relayBanner();if(!L.length)return rb;
   const lab=p=>p==='settings.json'?'設定檔 settings.json（整個系統暫時只能查看）':p.startsWith('plan/')?'週排程 '+p.slice(5,-5)+'（這一週不能排程）':p.startsWith('jobs/')?'工單 '+p.slice(5,-5)+'（這張工單不能修改，RCPR 匯入時跳過）':p;
-  return `<div class="badbar"><b>⛔ ${L.length} 個檔案讀不到，已鎖定不能寫入</b><ul>${L.map(([p,w])=>`<li>${esc(lab(p))}：${esc(w)}</li>`).join('')}</ul><div>處理：① 等 5 分鐘按「↻」重新讀取（可能 OneDrive 還在同步）。② 還是一樣：用瀏覽器開 SharePoint → Service System → 50_RepairShop，在該檔案按「⋯」→「版本歷程記錄」還原最後一個正常的版本，再按「↻」。</div></div>`}
+  return `<div class="badbar"><b>⛔ ${L.length} 個檔案讀不到，已鎖定不能寫入</b><ul>${L.map(([p,w])=>`<li>${esc(lab(p))}：${esc(w)}</li>`).join('')}</ul><div>處理：① 等 5 分鐘按「↻」重新讀取（可能 OneDrive 還在同步）。② 還是一樣：用瀏覽器開 SharePoint → Service System → 50_RepairShop，在該檔案按「⋯」→「版本歷程記錄」還原最後一個正常的版本，再按「↻」。</div></div>`+rb}
 async function perm(h,mode,ask){if(!h)return false;const o={mode};try{if(await h.queryPermission(o)==='granted')return true;if(ask)return(await h.requestPermission(o))==='granted'}catch(e){}return false}
 
 /* ================= 狀態 ================= */
@@ -706,6 +709,7 @@ function bindTime(id){const sh=shiftsOf();const st=$('#'+id+'S'),en=$('#'+id+'E'
 function readTime(id){const sh=shiftsOf();const a=$('#'+id+'S').value,b=$('#'+id+'E').value;if(!a||!b||b<=a){toast('時段的結束時間要晚於開始時間');return null}
   return{shift:Object.keys(sh).find(k=>sh[k][0]===a&&sh[k][1]===b)||'',start:a,end:b}}
 async function loadStore(){
+  S.relay=null;if(Store.mode==='fs'){try{const f=await (await Store.root.getFileHandle('_relay_time.json')).getFile();const o=JSON.parse((await f.text()).replace(/^\uFEFF/,''));const t=Date.parse(o&&o.time);if(!isNaN(t))S.relay={t,pc:o.pc||''}}catch(e){}}
   S.set=normSettings(await Store.read('settings.json'));
   S.jobs=await Store.readDir('jobs',S.jobs);
   S.tasks=await Store.readDir('tasks',S.tasks);
