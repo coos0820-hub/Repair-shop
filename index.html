@@ -159,7 +159,7 @@ table.kt td{height:96px}
 </head>
 <body>
 <header>
-  <h1>Repair Shop 排程系統<small>v0.6.3</small></h1>
+  <h1>Repair Shop 排程系統<small>v0.6.4</small></h1>
   <nav id="nav"></nav>
   <div class="sync"><button class="hbtn" id="btnWho" style="display:none" title="切換身分">選擇身分</button><span class="dot" id="sdot"></span><span id="slbl">未載入</span><button class="hbtn" id="btnReload" title="重新讀取 RCPR、報工與排程資料">↻ 重新讀取</button></div>
 </header>
@@ -198,7 +198,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 <script>
 'use strict';
 /* ================= 常數 ================= */
-const APPVER='0.6.3';
+const APPVER='0.6.4';
 const WD=['日','一','二','三','四','五','六'];
 const SCOLORS=['var(--s0)','var(--s1)','var(--s2)','var(--s3)','var(--s4)','#7a7d75','#a14d8f'];
 const UCOLORS={'已收貨':'#9a9890','待拆解':'#eb6834','報告彙整':'#c98a00','報價中':'#6250d6','待維修':'#2a78d6','維修中':'#1baf7a','退修':'#7a7d75','報廢':'#55574f','OFF':'#16324f','待料':'#d6383a','HOLD':'#55574f'};
@@ -523,8 +523,10 @@ async function loadFs(force){
   return ch;
 }
 /* 某人某天的訊息單排程：[{fsn,cust,a,b}] */
-function fsOn(d,staff){const out=[];for(const r of FS.cases){if(!(r.staff||[]).includes(staff))continue;const sl=fsSlots(r.date,r.days,r.tStart).find(x=>x.d===d);if(!sl)continue;
-  const a0=r.tStart||'08:30',b0=r.tEnd||'17:30';const [a,b]=sl.am&&sl.pm?[a0,b0]:sl.am?[a0,'12:00']:['13:00',b0];out.push({fsn:r.fsn,cust:r.cust||'',type:r.type||'',a,b,stage:r.stage})}
+/* v0.6.4 訊息單 v3.10 分段排程：有 segs 時逐段比對（各段自己的人、日期、時段），外層 date/days/staff 只是範圍 */
+const fsSegs=r=>{const g=Array.isArray(r.segs)?r.segs.filter(x=>x&&x.date):[];return g.length?g:[r]};
+function fsOn(d,staff){const out=[];for(const r0 of FS.cases)for(const r of fsSegs(r0)){if(!(r.staff||[]).includes(staff))continue;const sl=fsSlots(r.date,r.days,r.tStart).find(x=>x.d===d);if(!sl)continue;
+  const a0=r.tStart||'08:30',b0=r.tEnd||'17:30';const [a,b]=sl.am&&sl.pm?[a0,b0]:sl.am?[a0,'12:00']:['13:00',b0];out.push({fsn:r0.fsn,cust:r0.cust||'',type:r0.type||'',a,b,stage:r0.stage})}
   return out.sort((x,y)=>x.a.localeCompare(y.a))}
 function fsHits(d,staff,t){return fsOn(d,staff).filter(x=>hm(x.a)<hm(t.end)&&hm(t.start)<hm(x.b))}
 function fsWarn(d,staff,t){if(!FS.h)return;const h=fsHits(d,staff,t);if(h.length)toast(`⚠ ${staff} ${md(d)} 與訊息單排程重疊：`+h.map(x=>`${x.cust} ${x.a}–${x.b}（${x.fsn}）`).join('；')+'（只是提醒，已排入）')}
